@@ -1,0 +1,25 @@
+{
+  "name": "opencode-sudo",
+  "version": "0.1.0",
+  "description": "OpenCode plugin that lets agents run commands as root via pkexec, without ever seeing the password",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "files": [
+    "index.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "sudo",
+    "pkexec",
+    "polkit"
+  ],
+  "os": [
+    "linux"
+  ]
+}
