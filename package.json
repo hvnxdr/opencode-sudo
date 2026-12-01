@@ -1,7 +1,7 @@
 {
   "name": "opencode-sudo",
-  "version": "0.1.0",
-  "description": "OpenCode plugin that lets agents run commands as root via pkexec, without ever seeing the password",
+  "version": "0.2.0",
+  "description": "OpenCode plugin that lets agents run commands as root via pkexec, without ever seeing the password (desktop or headless tmux prompt)",
   "type": "module",
   "license": "MIT",
   "exports": {
@@ -17,7 +17,9 @@
     "opencode-plugin",
     "sudo",
     "pkexec",
-    "polkit"
+    "polkit",
+    "headless",
+    "tmux"
   ],
   "os": [
     "linux"

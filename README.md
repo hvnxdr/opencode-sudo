@@ -3,15 +3,17 @@
 An OpenCode plugin that lets agents run commands as root without ever seeing your password.
 
 The agent calls the `sudo_run` tool. You approve the exact command in OpenCode, then type your password into your
-desktop's own polkit dialog (for example GNOME Shell's). The command runs through `pkexec`, and the agent gets back the
-exit code, stdout and stderr.
+desktop's own polkit dialog (for example GNOME Shell's). The command runs through `pkexec` (or `sudo` on a headless
+server), and the agent gets back the exit code, stdout and stderr. On a headless server the prompt opens in a tmux pane
+instead.
 
 ## How it works
 
 1. The agent calls `sudo_run({ command, reason, cwd? })`.
 2. OpenCode shows a permission prompt with the exact command. The plugin forces this to `ask`, even with an allow-all
    rule or a saved "Allow always" approval. A configured `deny` for the `sudo` action still blocks it.
-3. `pkexec` asks your polkit agent for the password. Only polkit sees it.
+3. `pkexec` asks your polkit agent for the password. On a headless server, `sudo` prompts in a tmux pane instead
+   (polkit needs a logind session, which a background server usually lacks). Only the system sees the password.
 4. The command runs as root with `/usr/bin/sh -c`, under a root-side `timeout`.
 5. If you cancel the dialog, the tool tells the agent not to retry and to ask you instead.
 
@@ -20,8 +22,9 @@ without a TTY, and points the agent to `sudo_run`.
 
 ## Requirements
 
-- Linux with `pkexec` (polkit), `/usr/bin/sh` and `/usr/bin/timeout`.
+- Linux with `pkexec` (desktop) or `sudo` (headless), plus `/usr/bin/sh` and `/usr/bin/timeout`.
 - A running polkit authentication agent in your desktop session. GNOME and KDE start one automatically.
+  On a headless server, enable the `headless` option: `pkexec` then prompts in a tmux pane, so tmux must be installed.
 - OpenCode V2. Only the server part of the plugin API is used, so it works with any client (TUI, desktop app).
 
 ## Install
@@ -34,7 +37,13 @@ Put this directory in `~/.config/opencode/plugins/` (loaded automatically), or l
   "plugins": [
     {
       "package": "/path/to/opencode-sudo",
-      "options": { "timeoutSeconds": 600, "maxOutputChars": 50000, "guardShell": true },
+      "options": {
+        "timeoutSeconds": 600,
+        "maxOutputChars": 50000,
+        "guardShell": true,
+        "headless": false,
+        "authTimeoutSeconds": 300,
+      },
     },
   ],
 }
@@ -42,11 +51,27 @@ Put this directory in `~/.config/opencode/plugins/` (loaded automatically), or l
 
 ## Options
 
-| Option           | Default | Meaning                                                            |
-| ---------------- | ------- | ------------------------------------------------------------------ |
-| `timeoutSeconds` | `600`   | Root-side limit; the command is killed with `SIGKILL` after this.  |
-| `maxOutputChars` | `50000` | Longer stdout or stderr is truncated in the middle.                |
-| `guardShell`     | `true`  | Block privilege-escalation commands in the normal shell tool.      |
+| Option               | Default | Meaning                                                              |
+| -------------------- | ------- | -------------------------------------------------------------------- |
+| `timeoutSeconds`     | `600`   | Root-side limit; the command is killed with `SIGKILL` after this.     |
+| `maxOutputChars`     | `50000` | Longer stdout or stderr is truncated in the middle.                   |
+| `guardShell`         | `true`  | Block privilege-escalation commands in the normal shell tool.         |
+| `headless`           | `false` | Run `sudo` in a tmux pane so the password prompt has a terminal.      |
+| `authTimeoutSeconds` | `300`   | How long to wait for the password before giving up (headless only).   |
+
+## Headless servers
+
+Polkit authentication needs both a controlling terminal and a logind session. A background server usually has
+neither. With `headless: true` the plugin runs `sudo` in a tmux pane instead (and clears the cached timestamp first,
+so every root command asks again):
+
+- If a tmux client is attached, the prompt opens in a new `opencode-sudo` window and switches to it.
+- If no client is attached, the plugin starts a detached `opencode-sudo` session and the tool tells you to run
+  `tmux attach -t opencode-sudo`.
+
+The command's stdout, stderr and exit code are captured through files; only the password prompt appears in the pane.
+The pane closes when the command finishes. `authTimeoutSeconds` limits how long the plugin waits for the password.
+`sudo` reads the password from the pane's TTY, so the plugin and the agent never see it.
 
 ## Limitations
 
@@ -54,8 +79,11 @@ Put this directory in `~/.config/opencode/plugins/` (loaded automatically), or l
   too. Set `guardShell: false` if that gets in the way.
 - **Stopping the session cannot kill a running root command.** After authentication the process belongs to root; only
   the root-side timeout stops it.
+- **Auto-accepting clients skip the command prompt.** A CLI setting such as `session.permissions: autoaccept`
+  accepts the forced `ask`, so the exact command is no longer shown. Use `prompt` when root access is available.
 - **Commands are non-interactive.** Stdin is closed, so pass flags such as `--noconfirm` or `-y`.
-- **You must be at the desktop.** The password dialog appears in your graphical session.
+- **You must be at the desktop, or attached to tmux in headless mode.** The password prompt appears in your
+  graphical session, or in the tmux pane the plugin opens.
 
 ## Security
 
