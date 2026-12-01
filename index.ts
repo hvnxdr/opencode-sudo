@@ -10,6 +10,7 @@
 //   guardShell          default true  block sudo/su/pkexec/doas/run0 in the normal shell tool
 //   headless            default false run sudo in a tmux window so it has a terminal
 //   authTimeoutSeconds  default 300   how long to wait for the password (headless only)
+//   notifyCommand       optional      shell command run when the password prompt is waiting
 
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
@@ -98,6 +99,25 @@ function runDirect(
   })
 }
 
+// Run the user's notification command detached, with the prompt message in the environment.
+// A failing notifier must never block or delay the password prompt.
+function runNotifier(command: string, instruction: string, sessionName: string): void {
+  try {
+    const child = spawn(TIMEOUT, ["10", SH, "-c", command], {
+      detached: true,
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        OPENCODE_SUDO_MESSAGE: instruction,
+        OPENCODE_SUDO_SESSION: sessionName,
+      },
+    })
+    child.unref()
+  } catch {
+    // ignore: notification is best effort
+  }
+}
+
 // Headless mode: pkexec's built-in polkit agent needs a controlling terminal, and the OpenCode
 // server has none. Run it inside a tmux pane, where /dev/tty exists. The pane shows only the
 // polkit prompt; command output goes to files so the agent gets it without the password.
@@ -107,6 +127,7 @@ function runHeadless(
   cwd: string,
   timeoutSeconds: number,
   authTimeoutSeconds: number,
+  notifyCommand: string | undefined,
   signal: AbortSignal | undefined,
 ): HeadlessRun {
   const dir = mkdtempSync(join(tmpdir(), "opencode-sudo-"))
@@ -121,6 +142,8 @@ function runHeadless(
   const rootShell = `cd "$1" || exit 125; : > "$3" || exit 125; exec ${SH} -c "$2"`
   const script = [
     "#!/bin/sh",
+    // Ring the pane bell so tmux can flag the window while the password is pending.
+    "printf '\\a' > /dev/tty 2>/dev/null || true",
     // Clear any cached sudo timestamp so every root command asks again.
     `${SUDO} -k >/dev/null 2>&1 || true`,
     `${SUDO} ${TIMEOUT} -s KILL ${timeoutSeconds} ${SH} -c ${shellQuote(rootShell)} sh ${shellQuote(cwd)} ${shellQuote(command)} ${shellQuote(markerFile)} > ${shellQuote(outFile)} 2> ${shellQuote(errFile)}`,
@@ -131,7 +154,8 @@ function runHeadless(
 
   let target = ""
   let killTarget = () => {}
-  let instruction: string
+  let instruction = ""
+  let sessionName = ""
 
   const attached = attachedTmuxSession(tmux)
   if (attached) {
@@ -146,6 +170,7 @@ function runHeadless(
       killTarget = () => {
         spawnSync(tmux, ["kill-window", "-t", target], { stdio: "ignore" })
       }
+      sessionName = attached
       instruction = `Password prompt opened in the "opencode-sudo" window of tmux session "${attached}". If you cannot see it, run "tmux attach -t ${attached}".`
     }
   }
@@ -172,8 +197,11 @@ function runHeadless(
     killTarget = () => {
       spawnSync(tmux, ["kill-session", "-t", target], { stdio: "ignore" })
     }
+    sessionName = name
     instruction = `Root password needed: run "tmux attach -t ${name}" in another terminal to enter it.`
   }
+
+  if (notifyCommand) runNotifier(notifyCommand, instruction, sessionName)
 
   const result = (async (): Promise<RunResult> => {
     const authDeadline = Date.now() + authTimeoutSeconds * 1000
@@ -219,6 +247,8 @@ export default {
     const guardShell = options.guardShell !== false
     const headless = options.headless === true
     const authTimeoutSeconds = Number(options.authTimeoutSeconds ?? 300)
+    const notifyCommand =
+      typeof options.notifyCommand === "string" && options.notifyCommand.trim() ? options.notifyCommand : undefined
     const tmux = headless ? findTmux() : undefined
 
     // Desktop auth uses pkexec; headless auth uses sudo because polkit needs a logind session,
@@ -293,7 +323,7 @@ export default {
 
           let result: RunResult
           if (headless) {
-            const pending = runHeadless(tmux!, command, cwd, timeoutSeconds, authTimeoutSeconds, context.signal)
+            const pending = runHeadless(tmux!, command, cwd, timeoutSeconds, authTimeoutSeconds, notifyCommand, context.signal)
             await context.progress?.({ status: pending.instruction })
             result = await pending.result
           } else {

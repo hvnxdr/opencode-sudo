@@ -58,6 +58,7 @@ Put this directory in `~/.config/opencode/plugins/` (loaded automatically), or l
 | `guardShell`         | `true`  | Block privilege-escalation commands in the normal shell tool.         |
 | `headless`           | `false` | Run `sudo` in a tmux pane so the password prompt has a terminal.      |
 | `authTimeoutSeconds` | `300`   | How long to wait for the password before giving up (headless only).   |
+| `notifyCommand`      | none    | Shell command run when the password prompt is waiting (headless only). |
 
 ## Headless servers
 
@@ -72,6 +73,25 @@ so every root command asks again):
 The command's stdout, stderr and exit code are captured through files; only the password prompt appears in the pane.
 The pane closes when the command finishes. `authTimeoutSeconds` limits how long the plugin waits for the password.
 `sudo` reads the password from the pane's TTY, so the plugin and the agent never see it.
+
+If no tmux client is attached, the detached session waits invisibly. The tool reports the `tmux attach` command and
+waits `authTimeoutSeconds`; after that the session is removed and the tool returns an error. Nothing runs as root
+unless someone attaches and authenticates.
+
+### Notifications
+
+The pane rings the terminal bell when the prompt is ready, which tmux can show with its usual `monitor-bell` window
+flag. To get a push instead, set `notifyCommand` to any shell command. It runs detached as your user with
+`OPENCODE_SUDO_MESSAGE` and `OPENCODE_SUDO_SESSION` in the environment:
+
+```jsonc
+"options": {
+  "headless": true,
+  "notifyCommand": "curl -fsS -d \"$OPENCODE_SUDO_MESSAGE\" https://ntfy.sh/your-topic"
+}
+```
+
+`notify-send`, a Telegram bot call, or a webhook all work the same way.
 
 ## Limitations
 
